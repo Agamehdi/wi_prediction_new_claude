@@ -11,20 +11,44 @@ import sys as _sys
 import types as _types
 
 # Restore the original Python package in memory, without any folders.
-_PACKAGE = _types.ModuleType("wi_forecast")
-_PACKAGE.__package__ = "wi_forecast"
-_PACKAGE.__path__ = []
-_sys.modules["wi_forecast"] = _PACKAGE
+# Streamlit runs this file again on every click and for every open browser, in
+# parallel threads. The package is therefore built once per server process, under
+# a lock, so no session can import a module that another one is still loading.
+import hashlib as _hashlib
+import threading as _threading
+
+_EMBEDDED = []
 
 def _load_module(_name, _encoded):
-    _fullname = "wi_forecast." + _name
-    _mod = _types.ModuleType(_fullname)
-    _mod.__package__ = "wi_forecast"
-    _mod.__file__ = "<embedded wi_forecast/" + _name + ".py>"
-    _sys.modules[_fullname] = _mod
-    setattr(_PACKAGE, _name, _mod)
-    _source = _zlib.decompress(_base64.b85decode(_encoded)).decode("utf-8")
-    exec(compile(_source, _mod.__file__, "exec"), _mod.__dict__)
+    """Queue one embedded module; _build_package loads them all together."""
+    _EMBEDDED.append((_name, _encoded))
+
+def _build_package(_init_encoded):
+    _digest = _hashlib.sha256(
+        repr((_EMBEDDED, _init_encoded)).encode("utf-8")).hexdigest()
+    _lock = _sys.__dict__.setdefault("_wi_forecast_lock", _threading.RLock())
+    with _lock:
+        _current = _sys.modules.get("wi_forecast")
+        if (getattr(_current, "_embedded_digest", None) == _digest
+                and all("wi_forecast." + _n in _sys.modules for _n, _ in _EMBEDDED)):
+            return
+        _package = _types.ModuleType("wi_forecast")
+        _package.__package__ = "wi_forecast"
+        _package.__path__ = []
+        _sys.modules["wi_forecast"] = _package
+        for _name, _encoded in _EMBEDDED:
+            _fullname = "wi_forecast." + _name
+            _mod = _types.ModuleType(_fullname)
+            _mod.__package__ = "wi_forecast"
+            _mod.__file__ = "<embedded wi_forecast/" + _name + ".py>"
+            _sys.modules[_fullname] = _mod
+            setattr(_package, _name, _mod)
+            _source = _zlib.decompress(_base64.b85decode(_encoded)).decode("utf-8")
+            exec(compile(_source, _mod.__file__, "exec"), _mod.__dict__)
+        # Initialise public package names after loading dependent modules.
+        exec(compile(_zlib.decompress(_base64.b85decode(_init_encoded)).decode("utf-8"),
+                     "<embedded wi_forecast/__init__.py>", "exec"), _package.__dict__)
+        _package._embedded_digest = _digest   # set last: marks a complete load
 
 _load_module('config',
     'c-o~^QE%He5PsLMI4A?=be861SUafjur6^61FIW2#_})>1TCE`E;K2SlmoTsf8UXm9Jg49Zqb8fk;m^o-raYXrs=v<P-<0+U1zuxT0yN1xCY^YJ2aV4e_=VUW67<{lVou~)4N8fU9jvd8YnpdHC*iwYNPjI<JKAEdnp`PQQ?*wkm7(A8Z<ZstG!WzY9|zeb-cI0q3sMIbSgU4HB26~x!-DiKOKmk=SiBTN$|p0-8nkJ7>IqVjRUTfcHt&Ai8d8?yp-Hp@;n$Fm!?n)lvR=p8!cBACmI%7T1<X98YbZvUJpUI3QURw=sANd%b?LlyeG!l|9=7+#lbj6ez719`9|!Kmi8^oKlz-bm$S>~+3ZC&yGYN&NmSKWo_mp9TxLJ`b0-(jE&2+eoMK&zQlKh(`0xDBV8hK09R-mRxigyLUP0Hww)g3_2;9K~N(mAVC}FaGyJ7DZMAQG-yjs73??L1F07m%$h0YPimY4TX=?CQzTFI3gAzt0x{7L}J<rQ13uHjkSWrUIk7)7aV=(B)YYC1fJS^m@W7;fEtX=?=eY-=F)`+5!gPCC&_LFLa||E|Dke-Cgm207fe+SS6~w-&zna4_cLBWNXiuqBsR4Onl5ZH%a224MinC8ALXOCLW#uQxChJaf>(#7hwvdnE8k@*<y|rnSOSdVM{$F3;eG+QE^-5mys8L+U0eVZO`ZLpt0hEht{IA3x@>*tf1HX4EHw;v?Mk;_A2MYC)ow-CjL5jZyA7+~~HGRM004WwF^TS8r~?Hi%S44XOc+u$iSgq58FK<R&a^OouUE!y-EpE}#;n`@=djjluhqIEHpGsj%i0T2}MYY17ZWVXVl1@>2lum2~(umli*9_7w>#dCN=TdU#@jyrvj|ebJ{kq6-P?$Nj$=o{*!;QzYf=>D9CFNHF$cl8I2I>?(Xo5+7y>HEtRZ)@z+IR~g;5UiRoGPe{M%R6eviz9spvK#vWe1-P!27!#W3xliXLUEN)$Q%Ki$@BHg#c@@6IPNKEx*k$e-EitS71hS2&-Km_T_<|=tHxMS@9gv`{6fOAjG((q(WV{IrAk5<xbkEQ_PNQnj4;z2wr$sg5upYS?{rK*l3?*1oA7vE0iA7mYLFzKh#e!yxIfv}$nDjWrA{>oU1>QOzTPBG5co61uNLPL%1*A%kmSYD^{swJjdKm')
@@ -43,8 +67,7 @@ _load_module('report',
 _load_module('rightplace',
     'c-pmEZExF1lK!q=(Z|6pNROmVu-H4CZxukXm01IhZCLW;27(~8#FoVkMRG|higq^t{hq4sCYuyxCs?e%SZsDz*XvW&)$}~?F?!yXB8%l(^+nDPU($HLQ(_<vDvrfkW^x^sM^WtaEZ!I5k0Ml?2tz_9p^)n``a-Y2$at@Yz24-D%8%tXN}k15<w_jV{Bt2TdAbwjR)JixmZ1{4D)w<%2p>P@9_{2U`hp*JGKn^69Acoy1M95t7J(>IflYI@PLp*Mt3n*2a?3>T_hq&RF=FV`jhOy6olQQ9U&arjl&b<v&9=Ex;!C6sg-AENhJ`CimGuTM{9$Fy^Ey{ygl&{uZ-x4zl2WW=S%73Bq#>v>nafhe$ID(%;BS|PDi-n?`-fr#CGJED4e5o7x!FaDujxE~oGtGseM9xr<o0%XHGT+sy=iJUIBe5GiTC5_MC9o~M1?4}X<ibY%2J0d)B|OR$4~b#7fcLo6+AypdL(=ycgmVK&m-_rfN$j(dz(U4Qh3iY^H^3WE!{tFYu!n_?}43|mf^MhtORMNl=-tNhhnysa4ZSlz+|p6a0wM))kRU}u#^ffs{M?zvJ})pt1YODRKuHD&G18|7-9c>%?G^=n3CPXydSkl51Mvy{`_|%@dg?nKg%d7O6{|x^F*v<0ZCTE2Q%VMLFc*QE9i?1Hq~l@4~Ei8WJ9ImV<*4*D<`)4*p1#)YJFD8K1$#~q}3!XwPIIVDieYYYL*g+t}L~dHRTFEXK1Wtx!w-;nb;Rb$Dq;HjwMu!n!uyQ{iIsn6F>Y{sQe44GZZu#479RHFIHhcw-_BbCLM{k`F!;iKtzGk6x^tAN8*==Av|o2q56a;Qfwj>hl3a%9*YEmCi~qAGqzEviXMVM?DhzDgBb`0a^{MBlxVx<DbS8Fl-wTRmc}tSFX(NqHYr$=agp|D18YNR9Lx%g2kfb_<vCCH@C>+-SREa2TBrLsL@cdjER(g;c;Xuh0eLlSNkc1opdVm0AY1bCGT$o=7xGzE{?k3bH*NrX3nY7!HU!ErbQDvj3<ad;VkmC#^8!}f?BfeZd90pZB|lM02@<6fdK`0oj)BCgJIzB_h#_$BPTYOErhf!=gLl1$n=5`YkOyF9g}RaXzf1&)g@NfpeO+Vbh4AZW3E^cxHp*T#+Qqq&;Zba5C{#j77!1X9zuUq8TtM#&EodcYPyKxl<1-~ItC38ThML%{TL~v6@&LVkbAGHgC9>EUd{A<MipZm|E9_Y4?RmO9R_V=P7GNn#L-uuy9t8;@;^?#DG@zpaF#-+;hMtLl!fIP)*|6t%UXSB;x!ml_eXf>E5$y=l1xJ`HqckacJu?Op*^!_=$?Q-D?Ni1mL>Bfmt)b1UX3FH($=z&ubvvF;CsRm!HM{xsW_B}~!coh87At=(5KCfBtTiT!2-#2k$4GeO6<*N$IGK&HYVJKMLY*|qy}t0S9;Wo~qpdIS`@{HZ`Eh)A^WpyXnx1ddHOt~HdOdPYvD6y$!_6f)A70B+e#ntMp;9EevJYnn19Ca{<t2w(uAr$zgqt~553k3wi9m9}yjiq^_sL!6GmRh+e-PD_zqF<h{lIcV{<0)9Q`vMW!e|W+I7TiBA6=&U1V~A_Ox2~>#3^#|NW2}sIm0Uqe4i*T5!#uoF0(A`lq%opVv8Llj!9{VgY_1HJ0xErk_T*Pwbv-}9K{XSX?FBAI<aZfn2by2yR0${8CQ=VE*oj*Fvs`;+vp#|O%%t8^u4EK2d`D37nrm{GgwQDVVN%3JI$t)H|ec6yPu73m$tGPU){`p^G;@`%AKrp|LH89o1BT$r}xvRN4VN#IsWBwGPyooV-oNP5i>;mM>}9~3MV5x*4PhfaPFI_M*^?x(8K-x?c};5TNOI?{q^L-4P@arL|T4j(v)d+@i8>H0dv9Q!|l_wJ-03`oVi!y+0|d49+pp2v#qnh$a1n~I(r=7UB57&71vtxFn*jYpYFQ$(TurL^^Np_A;MIC5;ox3WdQ;Ld4>{Au?3C-zW0EqJSAwAl({VCqt;V6$FP_0hT60!bVuz|%6xtTBNWN>|D65%FO^Sb)y>V-ayEYaWdiFh+(5z3tsNJf%1=hm1q4rhq={Cgoa}sz56^Hc-ibFaGA-)GHRCvZyg;+hc;x7n=5pz?I{IgH3iy!45=K#9M<0+@RZvMX+$ovZutx1=?8Jvhn8<*C(=v{Z8)K8Z>z2|%M$;gT)eq-X%rhRBc0r|LjGt=hRoymMfjKC)i;|;JtpS=;Yt&Uiw<5Jnjv@)f4;a9aj@+Y<ifVM;G^m$H9u+Iz>1wcIR=3zVSv0pM#U#U$2KkP0tN*tSX1Ia#3Ji-2dTkuYUC$1n7dOb6`MkNEKmPRa-kq%1UR3$l!ceoKwx@g)_*E03Of#zA4s>!xZE9;yK1FB%;v$j#=^rXj3qMvkAO}tYjf<1&s7{)wY?;lC_d6zj8`^YtnvXbd>XXY!;vgOzlxD&k)CAo#@ekX!=GQC$*grho>ZGRk8)#}Bb0`0IHJR#wB1s0qZ!W3n8#VF2pJ}pNkR4D=y&vCleW+7v75hl(jR(r_)pN5rs3P_}$ct8bCZ{*~7(Z>gtqC=fD$TG7lYYC25YJ8IvTlc;+8b^4ic|3twNc@7-4{niIY*ti&@MrV4@y{kr}xnGpE3W$d-}o-X+fDWXVloZ9<YXVtpe(X=}<=T(LaREg8O{oI#sb+Q_+t2DP_zBEY+<(iG;+yp=M!F)up5kh)o{wv#X$ni-Z+yYMctF!bJH<XXIdr#G*<Ko>-^3#;!}M8h(KB2QH4QgO@F@Z2?|!oY+oJ$VY@>vQMJF@0E`-=dEV@vpN>+&uo*s@kbylq?<bjCO#7JIf)ACaN&4>BP|i?i!e{KMB2P?qN#2*FsJ(+=z%IyXT0Af#W0LE8=x2DV%mY-c8;kFJy-wyqe!~lfto4%>_n}75}Hpv;-9r+zu+Y&?Q0;fX|(VO2QD*M9S7t&i7HEKV4I!{w|;15Wf7}y{9lk#qk=jX(nv{1oIDT;+GEaWEci}K()K47AyZcQvT2+uI!~~y1y|kJ<AO}DU4eEaOk;Y>DpKp?(_}gQ>;0onwmuKqgUZ0n={j5C>=#FwAEyVEkKQ;GA183Q@!i#g3Gz^ViW!{ls?#vn>#w@98y~gu;m8SG#rHlD6;p=jwmKv_gmW^NW&yR@TQ&Hv#dq)0uItY2s`v9uD%b7NYI9?*f8XXD0KBQ?KqCX0v)YZDq@#{KwNFq42gARmQR2_p9DOZQUlU%`p+9ek3?DpUVqu}-d#2hN@J+pgcV~(}e(3Z+xDvlKzS_c`CbkU=?7rl(t?->VlEqpjA&|l-!XVZvkJg`y4#eUf#4?sE6`Oty*NB&5g<~tYo#lH~Cu-{MEGqo^5FfG8fNAr+Rl(RUlcOkX0_@kln(BHBYKpn#NH<^yc`SY)t?1-H31Cs%*xauuK48p$_voj0>B<H(v92&$4q3k#`3zlRz~db4eQO<fDl%-~x=C!X+H*(_N*jz0)lkKy^uB2`0+7q0TTGe2sY@AVe@F+mB=qaOuk4jW^NwQZH6(H=pF6j;84Db(Q4Q5Q6?|&%H+<b!XS)S0$t_x+ir()aSv5YOMwRbCwJC{n1|8t>+&R5>R;;c~sloEXesp>rH1<9xOJz(QBu(S77VAwPXo^r9@)i^u$L79N6IYvpftR$`<&#+dhxe!k{-(q1l=!KCYv!p0c-`yLgzmPY1h%L4ey7e(cW4x>OxnN?zc0?#p;JW{zL!4?0i88q1qdf~i>;eqsY@CaMcG+TXb91%f7n5zRY|lME87)C1s~eytNrY3qOA{^kfutewQ5|oQ;qtQ82l@L_6rKwM4QikQL%&^JDDF}u6*y(gbD@vcfR($YFuqqS5(vv)z@Eq=BPg9(ESKM&B)nh9P=$C)v!O1I&%7cpgLT#Q}DA-oFY$!0T<4oN}UdtqOO;lRa~pusGA)LD}%~(vq2qd&S|#3M{3?4=+^&pS2LvPLGC>S*8F8e$>e`7PY`3BCO9?hRpW(GwY!mRd7RnCma@;oI9<=X_~VA5=&ofOr06<l1RS%SC!oig>M~R4UJ6sEwH$<|$*eQAc~4p%-`v&OyJsxXl7iSoyOf`#?rYtxH<LO^U-9QP06`dyuL7{D7T;|xII8>BHj(ity7nipIyI9~3dfN4po<HPeQRs3LTdbWYhpLT=$$#!Vr$xyYDcxp=#v(wZ!))f`_H;6J*P=J3iE`PQK+T(_RX8_LvjTgY|#$LKrxdP&B5<QkIsw1CRmulQ|d3s2K*_6_@Z(uVJpzcNbgRYqzfosiQ8gNmwDM?o*la5f+BO_-W*~@+a8^<dScn%8}prDyJVWxGqv2B;niGN-$3hy&#LsD!NA;0J1^-mXi=%|tett)SbOq&D#guATYlTJdT7Qw@@R|72_|4!htgZCv{$!gTg0otq4nPO1KS*Q0D`-$0ST?O*UqOCMr4!rzttG&MtRu?V|r72j0v}ff3zThK1!4&<3V3U&q<mqbGyQax?VRBRQE#N0srd7P?P9u(BU-UdDgEwKrJWw80ps?r8d9sM&iFgq+|F`Zyf#4-H%GS3oi3ArmmV|X6Q4Es4Qc}BVMI<hA0=i8EEK+gWm*Bc8~Ic+Y|i4x#6m#lw7TDV|$B$?w`k0Rnq->D^EHd65AJ<@EI(ma=fe2d48p7e2#u^?0@N?#J3=5^wf33RNs=ZWagf%AxyQp<HpQsTeyu1$4I9se&Kd6=H#P&!S&U`b}{xznJfCPV`)-TM^-7*>=Mz*-<JIOd<HQ+oHC-Gg#BE#`n(IjWC^3!Ii*bZ>#eFjLDC<Qypl(-*nAIXazi6CRBiA&t26@mF!zaosqOfKob1qQ`UMO3{-9-_*FH2dhoD}^MgQ4GZKEm05aBlTnGf60$4fd%eP^4h?Ydhf0f1@N^mMAaHF^cT{|B~zmuL')
 
-# Initialise public package names after loading dependent modules.
-exec(compile(_zlib.decompress(_base64.b85decode('c-nPPL23gr47~dlBIl()$SDxW8%i;XBX3N+mXV#5{yyGaE7?-&i_u6L&5ReG-~+;xSt>Xz4lgu-yQ0)Gz{IJNLy0_q&^*)rFkWkp=*akG+i~(?RE{G{+bH$0pnZhW7!v6SJt$RMGNyK7q(p+1tVb7Os6RFf`w(f<>PYEqftBf$@_p8sn>ZAjMdHPNv)s<iH)E{D7_Egpd>UwP_gmd=SkaY6tDeHET(Z#Worof9E?RB8DfF+yKLhGh8{O9X(#Bi^zswU0qLZ=')).decode("utf-8"), "<embedded wi_forecast/__init__.py>", "exec"), _PACKAGE.__dict__)
+_build_package('c-nPPL23gr47~dlBIl()$SDxW8%i;XBX3N+mXV#5{yyGaE7?-&i_u6L&5ReG-~+;xSt>Xz4lgu-yQ0)Gz{IJNLy0_q&^*)rFkWkp=*akG+i~(?RE{G{+bH$0pnZhW7!v6SJt$RMGNyK7q(p+1tVb7Os6RFf`w(f<>PYEqftBf$@_p8sn>ZAjMdHPNv)s<iH)E{D7_Egpd>UwP_gmd=SkaY6tDeHET(Z#Worof9E?RB8DfF+yKLhGh8{O9X(#Bi^zswU0qLZ=')
 
 # ---- Original Streamlit UI (unchanged) ----
 """Water-injection forecast — deterministic AWPB profiles.
